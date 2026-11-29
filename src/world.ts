@@ -1,10 +1,45 @@
 import { Bot, randomColor, type RGB } from './bot.ts';
 import { defaults, type Config } from './config.ts';
+export type Placement = {
+  color?: RGB; energy?: number; minerals?: number; age?: number; state?: number; commands?: number[];
+};
 
 export class World {
   map: (Bot | null)[][] = [];
   bots: Bot[] = [];
   steps = 0;
+  // Cell offset -> expiry tick. Null denotes a permanent wall.
+  walls = new Map<number, number | null>();
+
+  wallAt(x: number, y: number) {
+    return x >= 0 && x < this.config.W && y >= 0 && y < this.config.H
+      && this.walls.has(y * this.config.W + x);
+  }
+
+  setWall(x: number, y: number, lifetime: number | null) {
+    if (this.map[x]?.[y] !== null) return;
+    this.walls.set(y * this.config.W + x, lifetime === null ? null : this.steps + lifetime);
+  }
+
+  removeWall(x: number, y: number) {
+    if (this.map[x]?.[y] !== undefined) this.walls.delete(y * this.config.W + x);
+  }
+
+  seedArea(x1: number, y1: number, x2: number, y2: number, density: number, options: Placement) {
+    const cells: [number, number][] = [];
+    for (let x = Math.min(x1, x2); x <= Math.max(x1, x2); x++) {
+      for (let y = Math.min(y1, y2); y <= Math.max(y1, y2); y++) {
+        if (this.map[x]?.[y] === null && !this.wallAt(x, y)) cells.push([x, y]);
+      }
+    }
+    const count = Math.ceil(cells.length * density / 100);
+    for (let i = 0; i < count; i++) {
+      const chosen = i + this.randomizer.nextInt(cells.length - i);
+      [cells[i], cells[chosen]] = [cells[chosen], cells[i]];
+      this.place(...cells[i], options);
+    }
+    return count;
+  }
   seed = Math.floor(Math.random() * 4294967296);
 
   private nextRandom() {
@@ -27,12 +62,11 @@ export class World {
     this.map = Array.from({length: this.config.W}, () => Array<Bot | null>(this.config.H).fill(null));
     this.bots = [];
     this.steps = 0;
+    this.walls.clear();
   }
 
-  place(x: number, y: number, options: {
-    color?: RGB; energy?: number; minerals?: number; age?: number; state?: number; commands?: number[];
-  } = {}) {
-    if (this.map[x]?.[y] !== null) return;
+  place(x: number, y: number, options: Placement = {}) {
+    if (this.map[x]?.[y] !== null || this.wallAt(x, y)) return;
     const bot = new Bot(x, y, options.color ?? randomColor(this.randomizer), options.energy ?? this.config.max_energy, this);
     if (options.commands) {
       if (options.commands.length !== bot.genome_length) throw new Error('Размер генома не совпадает с режимом мира');
@@ -71,5 +105,8 @@ export class World {
     }
     this.bots = next.filter(bot => !bot.killed);
     this.steps++;
+    for (const [cell, expiry] of this.walls) {
+      if (expiry !== null && expiry <= this.steps) this.walls.delete(cell);
+    }
   }
 }

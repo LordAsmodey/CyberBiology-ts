@@ -4,13 +4,22 @@ import { defaults } from './config.ts';
 import { compile, readGenome } from './genome.ts';
 import type { Brush, Command, Frame, Reply } from './protocol.ts';
 import { Settings } from './settings.tsx';
-import { draw, modes } from './view.ts';
+import { draw, drawWalls, modes } from './view.ts';
 import './style.css';
 
-const initial: Frame = { type: 'frame', steps: 0, alive: 0, organic: 0, pixels: new Float32Array(), selected: null };
+const initial: Frame = { type: 'frame', steps: 0, alive: 0, organic: 0, pixels: new Float32Array(), walls: new Float64Array(), selected: null };
 const tabs = ['Мир', 'Геном', 'Настройки'] as const;
-type Tool = 'select' | 'set' | 'remove' | 'pan';
-const tools: [Tool, string][] = [['select', 'Выбрать'], ['set', 'Поставить'], ['remove', 'Удалить'], ['pan', 'Переместить вид']];
+type Tool = 'select' | 'set' | 'remove' | 'pan' | 'wall' | 'breach' | 'seed';
+type Cell = [number, number];
+const presets = {
+  'Фотосинтетик': 'point start\npht\ngoto start',
+  'Минеральщик': 'point start\nmnr\ngoto start',
+  'Хищник': [
+    'point scan', 'see_abs turn food hunt turn hunt', 'point turn', 'rotate 1', 'goto scan',
+    'point food', 'pht', 'rotate 1', 'goto scan', 'point hunt', 'attack_abs', 'goto scan',
+  ].join('\n'),
+};
+const tools: [Tool, string][] = [['select', 'Выбрать'], ['set', 'Поставить'], ['remove', 'Удалить'], ['pan', 'Переместить вид'], ['wall', 'Стена'], ['breach', 'Прорезать'], ['seed', 'Заселить участок']];
 const toColor = (hex: string): Brush['color'] => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16)) as Brush['color'];
 
 function download(name: string, blob: Blob) {
@@ -26,7 +35,7 @@ function App() {
   const worker = useRef<Worker | null>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const viewport = useRef<HTMLDivElement>(null);
-  const drag = useRef<{x: number; y: number; cell?: string} | null>(null);
+  const drag = useRef<{x: number; y: number; cell?: Cell} | null>(null);
   const [config, setConfig] = useState(defaults);
   const configRef = useRef(config);
   const [frame, setFrame] = useState(initial);
@@ -39,6 +48,18 @@ function App() {
   const [zoom, setZoom] = useState(1);
   const [fit, setFit] = useState(3);
   const [tool, setTool] = useState<Tool>('select');
+  const [permanent, setPermanent] = useState(false);
+  const [lifetime, setLifetime] = useState(300);
+  const [density, setDensity] = useState(6);
+  const [corner, setCorner] = useState<Cell>();
+  const [wallSelection, setWallSelection] = useState<Cell>();
+  let wallRemaining: number | undefined;
+  if (wallSelection) {
+    const offset = wallSelection[1] * config.W + wallSelection[0];
+    for (let i = 0; i < frame.walls.length; i += 2) {
+      if (frame.walls[i] === offset) { wallRemaining = frame.walls[i + 1]; break; }
+    }
+  }
   const [tab, setTab] = useState<typeof tabs[number]>('Мир');
   const [status, setStatus] = useState('');
   const [error, setError] = useState(false);
@@ -107,12 +128,18 @@ function App() {
     if (element.height !== h) element.height = h;
     ctx.setTransform(w / config.W, 0, 0, h / config.H, 0, 0);
     draw(ctx, render ? frame.pixels : new Float32Array(), config, scale);
+    drawWalls(ctx, frame.walls, config.W);
+    if (corner) {
+      ctx.strokeStyle = '#bd5000';
+      ctx.lineWidth = 1.5 / scale;
+      ctx.strokeRect(...corner, 1, 1);
+    }
     if (frame.selected) {
       ctx.strokeStyle = '#bd5000';
       ctx.lineWidth = 1.5 / scale;
       ctx.strokeRect(frame.selected.xpos, frame.selected.ypos, 1, 1);
     }
-  }, [frame, config, scale, render]);
+  }, [frame, config, scale, render, corner]);
 
   function point(event: PointerEvent<HTMLCanvasElement>, start: boolean) {
     if (start) {
@@ -126,14 +153,29 @@ function App() {
       drag.current = {x: event.clientX, y: event.clientY};
       return;
     }
-    if (tool === 'select' && !start) return;
+    if ((tool === 'select' || tool === 'seed') && !start) return;
     const bounds = event.currentTarget.getBoundingClientRect();
     const x = Math.floor((event.clientX - bounds.left) / bounds.width * config.W);
     const y = Math.floor((event.clientY - bounds.top) / bounds.height * config.H);
     if (x < 0 || x >= config.W || y < 0 || y >= config.H) return;
-    if (drag.current.cell === `${x},${y}`) return;
-    drag.current.cell = `${x},${y}`;
-    post({type: 'edit', action: tool, x, y, brush: {...brush, color: toColor(hex), commands: genes}});
+    const cell: Cell = [x, y];
+    const previous = drag.current.cell;
+    if (previous?.[0] === x && previous[1] === y) return;
+    drag.current.cell = cell;
+    const placement = {...brush, color: toColor(hex), commands: genes};
+    if (tool === 'wall' || tool === 'breach') {
+      post({type: 'wall-edit', from: previous ?? cell, to: cell, size: brush.size,
+        remove: tool === 'breach', lifetime: permanent ? null : lifetime});
+    } else if (tool === 'seed') {
+      if (!corner) setCorner(cell);
+      else {
+        post({type: 'seed-area', from: corner, to: cell, density, brush: placement});
+        setCorner(undefined);
+      }
+    } else {
+      if (tool === 'select') setWallSelection(cell);
+      post({type: 'edit', action: tool, x, y, brush: placement});
+    }
   }
 
   async function importFile(event: ChangeEvent<HTMLInputElement>, kind: 'world' | 'genome' | 'source') {
@@ -145,6 +187,8 @@ function App() {
       if (kind === 'world') {
         setRunning(false);
         post({type: 'pause'});
+        setCorner(undefined);
+        setWallSelection(undefined);
         post({type: 'world-load', text});
       } else if (kind === 'genome') {
         setGenes(readGenome(text, length));
@@ -184,7 +228,7 @@ function App() {
     <main>
       <section className="workspace" aria-label="Поле симуляции">
         <div className="toolbar">
-          <div className="row">{tools.map(([id, label]) => <button key={id} aria-pressed={tool === id} onClick={() => setTool(id)}>{label}</button>)}</div>
+          <div className="row">{tools.map(([id, label]) => <button key={id} aria-pressed={tool === id} onClick={() => {setTool(id); setCorner(undefined); if (id === 'wall' || id === 'breach' || id === 'seed') setTab('Мир');}}>{label}</button>)}</div>
           <div className="row zoom">
             <label>Масштаб <input type="range" min="1" max="10" step=".25" value={zoom} onChange={event => setZoom(Number(event.target.value))} /></label>
             <button onClick={() => {setZoom(1); viewport.current?.scrollTo(0, 0);}}>Вписать</button>
@@ -196,7 +240,7 @@ function App() {
             onLostPointerCapture={() => {drag.current = null;}} data-tool={tool} />
         </div>
         <footer className="canvas-footer">
-          <span>{config.W} × {config.H} клеток</span>
+          <span>{config.W} × {config.H} клеток · Стены: {frame.walls.length / 2}</span>
           {mode === 0 && <div className="legend"><span>Фотосинтез</span><span>Минералы</span><span>Атака</span></div>}
         </footer>
       </section>
@@ -206,7 +250,7 @@ function App() {
         {tab === 'Мир' && <>
           <section>
             <h2>Популяция</h2>
-            <div className="row"><button onClick={() => post({type: 'populate'})}>Новая популяция</button><button onClick={() => post({type: 'clear'})}>Очистить</button></div>
+            <div className="row"><button onClick={() => {setCorner(undefined); post({type: 'populate'});}}>Новая популяция</button><button onClick={() => {setCorner(undefined); post({type: 'clear'});}}>Очистить</button></div>
             <label className="setting">Окраска<select value={mode} onChange={event => setMode(Number(event.target.value))}>{modes.map((label, i) => <option key={label} value={i}>{label}</option>)}</select></label>
             <label className="setting">Отрисовка <input type="checkbox" checked={render} onChange={event => setRender(event.target.checked)} /></label>
           </section>
@@ -223,11 +267,22 @@ function App() {
             <p className="hint">{genes ? `Геном из буфера · ${genes.length} ячеек` : 'При установке геном создаётся случайно.'}</p>
           </section>
           <section>
+            <h2>Эксперимент</h2>
+            <label className="setting">Вечные стены<input type="checkbox" checked={permanent} onChange={e => setPermanent(e.target.checked)} /></label>
+            <label className="setting">Срок стены, тактов<input type="number" min="1" max="1000000" disabled={permanent} value={lifetime}
+              onChange={e => setLifetime(Math.max(1, Math.min(1_000_000, Math.trunc(Number(e.target.value)))))} /></label>
+            <label className="setting">Плотность участка, %<input type="number" min="1" max="100" value={density}
+              onChange={e => setDensity(Math.max(1, Math.min(100, Math.trunc(Number(e.target.value)))))} /></label>
+            {tool === 'seed' && <p className="hint">{corner ? 'Выбери противоположный угол участка.' : 'Выбери первый угол участка. Боты получат геном и ресурсы кисти.'}</p>}
+            {(tool === 'wall' || tool === 'breach') && <p className="hint">Веди кистью по полю. Левая и правая стороны карты соединены.</p>}
+            {wallRemaining !== undefined && <p role="status">{wallRemaining < 0 ? 'Выбрана вечная стена' : `До исчезновения стены: ${wallRemaining} тактов`}</p>}
+          </section>
+          <section>
             <h2>Файлы мира</h2>
             <div className="row">
               <button onClick={() => post({type: 'world-save', legacy: false})}>Сохранить мир</button>
               {fileButton('Загрузить мир', 'world', '.json,.dat')}
-              <button disabled={length !== 64 || config.W !== 162 || config.H !== 108} onClick={() => post({type: 'world-save', legacy: true})}>Экспорт Java .dat</button>
+              <button disabled={frame.walls.length > 0 || length !== 64 || config.W !== 162 || config.H !== 108} onClick={() => post({type: 'world-save', legacy: true})}>Экспорт Java .dat</button>
               <button aria-pressed={recording} onClick={() => {
                 post({type: recording ? 'record-stop' : 'record-start'});
                 setRecording(!recording);
@@ -238,6 +293,12 @@ function App() {
         {tab === 'Геном' && <section>
           <h2>Редактор генома</h2>
           <p className="hint">{length === 64 ? 'Команды pht, move, see, goto и метки point. Комментарии начинаются с ;.' : 'Введите байткод через data, по одному или несколько чисел в строке.'}</p>
+          {length === 64 && <div className="row">{Object.entries(presets).map(([name, program]) =>
+            <button key={name} onClick={() => {
+              setSource(program);
+              setGenes(compile(program, 64));
+              notify(`Геном «${name}» загружен в кисть`);
+            }}>{name}</button>)}</div>}
           <textarea aria-label="Программа генома" spellCheck={false} value={source} onChange={event => setSource(event.target.value)} />
           <div className="row">
             <button className="primary" onClick={verifySource}>Компилировать</button>
@@ -251,6 +312,8 @@ function App() {
         {tab === 'Настройки' && <Settings config={config} apply={next => {
           if ((next.W !== config.W || next.H !== config.H || next.enable_new_genome !== config.enable_new_genome)
             && frame.alive + frame.organic > 0 && !window.confirm('Применить настройки и очистить текущий мир?')) return;
+          setCorner(undefined);
+          setWallSelection(undefined);
           post({type: 'config', config: next});
         }} />}
         {selected && <section aria-label="Выбранный объект">

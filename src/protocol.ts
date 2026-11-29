@@ -6,6 +6,8 @@ export type Command =
   | { type: 'run' | 'pause' | 'step' | 'populate' | 'clear' | 'record-start' | 'record-stop' }
   | { type: 'frame'; mode: number; render: boolean }
   | { type: 'edit'; action: 'select' | 'set' | 'remove'; x: number; y: number; brush: Brush }
+  | { type: 'wall-edit'; from: [number, number]; to: [number, number]; size: number; lifetime: number | null; remove: boolean }
+  | { type: 'seed-area'; from: [number, number]; to: [number, number]; density: number; brush: Brush }
   | { type: 'config'; config: Config }
   | { type: 'world-load'; text: string }
   | { type: 'world-save'; legacy: boolean };
@@ -17,7 +19,7 @@ export type Inspection = {
 };
 
 export type Frame = {
-  type: 'frame'; pixels: Float32Array; steps: number; alive: number; organic: number;
+  type: 'frame'; pixels: Float32Array; walls: Float64Array; steps: number; alive: number; organic: number;
   selected: Inspection | null;
 };
 export type Reply = Frame

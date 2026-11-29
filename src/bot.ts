@@ -67,7 +67,10 @@ export class Bot {
 				}
 				ny = Math.min(Math.max(ny, 0), this.world.config.H - 1);
 				//
-				if (this.map[Math.trunc(nx)][Math.trunc(ny)] == null || this.map[Math.trunc(nx)][Math.trunc(ny)] == this) {
+				if (this.world.walls.size && this.hitsWall(this.x + this.vx, ny)) {
+          this.vx = 0;
+          this.vy = 0;
+        } else if (this.map[Math.trunc(nx)][Math.trunc(ny)] == null || this.map[Math.trunc(nx)][Math.trunc(ny)] == this) {
 					this.map[this.xpos][this.ypos] = null;
 					this.x = nx;
 					this.y = ny;
@@ -147,18 +150,18 @@ export class Bot {
 				if (this.world.config.org_fall_type == 1) {
 					let pos = this.neighbor(4);
 					if (pos[1] > 0 && pos[1] < this.world.config.H) {
-						if (this.map[pos[0]][pos[1]] != null) {
+						if (this.map[pos[0]][pos[1]] != null || this.world.wallAt(pos[0], pos[1])) {
 							this.state = 2;
 						}
 					}
 				}
 				if (this.world.config.org_fall_type == 3) {
 					let pos = this.neighbor(4);
-					if (pos[1] > 0 && pos[1] < this.world.config.H && this.map[pos[0]][pos[1]] != null) {
+					if (pos[1] > 0 && pos[1] < this.world.config.H && (this.map[pos[0]][pos[1]] != null || this.world.wallAt(pos[0], pos[1]))) {
 						let pos_left = this.neighbor(5);//клетка слева снизу
 						let pos_right = this.neighbor(3);//клетка справа снизу
-						const leftOpen = this.map[pos_left[0]]?.[pos_left[1]] === null;
-						const rightOpen = this.map[pos_right[0]]?.[pos_right[1]] === null;
+						const leftOpen = this.map[pos_left[0]]?.[pos_left[1]] === null && !this.world.wallAt(pos_left[0], pos_left[1]);
+						const rightOpen = this.map[pos_right[0]]?.[pos_right[1]] === null && !this.world.wallAt(pos_right[0], pos_right[1]);
 						if (leftOpen && !rightOpen) {//сыпаться влево
 							this.move(5);
 						}else if (!leftOpen && rightOpen) {//сыпаться вправо
@@ -896,6 +899,7 @@ export class Bot {
 	}
 	see(rot: number): number {
 		let pos = this.neighbor(rot);
+    if (pos[1] >= 0 && pos[1] < this.world.config.H && this.world.wallAt(pos[0], pos[1])) return 0;
 		if (pos[1] >= 0 && pos[1] < this.world.config.H) {
 			if (this.map[pos[0]][pos[1]] == null) {
 				return(1);//если ничего
@@ -973,7 +977,7 @@ export class Bot {
 		}
 		let pos = this.neighbor(rot);
 		if (pos[1] >= 0 && pos[1] < this.world.config.H) {
-			if (this.map[pos[0]][pos[1]] == null) {
+			if (this.map[pos[0]][pos[1]] == null && !this.world.wallAt(pos[0], pos[1])) {
 				let self = this.map[this.xpos][this.ypos];
 				this.map[this.xpos][this.ypos] = null;
 				this.xpos = this.x = pos[0];
@@ -1003,7 +1007,7 @@ export class Bot {
 		}
 		let pos = this.neighbor(rot);
 		if (pos[1] >= 0 && pos[1] < this.world.config.H) {
-			if (this.map[pos[0]][pos[1]] == null) {
+			if (this.map[pos[0]][pos[1]] == null && !this.world.wallAt(pos[0], pos[1])) {
 				this.energy -= this.world.config.energy_for_multiply;
 				if (this.energy <= 0) {
 					this.killed = 1;
@@ -1092,6 +1096,30 @@ export class Bot {
 		}
 		return(errors < 2);
 	}
+  private hitsWall(endX: number, endY: number): boolean {
+    const width = this.world.config.W;
+    let x = Math.floor(this.x);
+    let y = Math.floor(this.y);
+    const targetX = Math.floor(endX);
+    const targetY = Math.floor(endY);
+    const dx = endX - this.x;
+    const dy = endY - this.y;
+    const sx = Math.sign(dx);
+    const sy = Math.sign(dy);
+    const stepX = dx ? 1 / Math.abs(dx) : Infinity;
+    const stepY = dy ? 1 / Math.abs(dy) : Infinity;
+    let crossX = dx ? Math.abs((sx > 0 ? x + 1 : x) - this.x) * stepX : Infinity;
+    let crossY = dy ? Math.abs((sy > 0 ? y + 1 : y) - this.y) * stepY : Infinity;
+    while (x !== targetX || y !== targetY) {
+      const tx = x === targetX ? Infinity : crossX;
+      const ty = y === targetY ? Infinity : crossY;
+      if (tx <= ty) { x += sx; crossX += stepX; }
+      if (ty <= tx) { y += sy; crossY += stepY; }
+      if (this.world.wallAt(mod(x, width), y)) return true;
+    }
+    return false;
+  }
+
 	neighbor(rot: number): number[] {
 		const pos = [0, 0];
 		if (!this.world.config.enable_new_move) {

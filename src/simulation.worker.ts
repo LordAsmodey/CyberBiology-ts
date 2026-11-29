@@ -3,7 +3,7 @@ import type { Bot } from './bot.ts';
 import { defaults } from './config.ts';
 import { legacyWorld, loadWorld, saveWorld, validateConfig } from './files.ts';
 import type { Command, Reply } from './protocol.ts';
-import { draw, drawingData } from './view.ts';
+import { draw, drawingData, drawWalls, wallData } from './view.ts';
 import { World } from './world.ts';
 
 let world = new World();
@@ -42,6 +42,7 @@ function recordFrame() {
   const ctx = canvas.getContext('2d')!;
   ctx.scale(scale, scale);
   draw(ctx, drawingData(world.bots, world.config, 0), world.config, scale);
+  drawWalls(ctx, wallData(world.walls, world.steps), world.config.W);
   const frame = `frame-${String(++session.count).padStart(4, '0')}-tick-${world.steps}.png`;
   const png = canvas.convertToBlob({type: 'image/png'});
   session.pending = Promise.all([session.pending, png]).then(async ([, blob]) => {
@@ -102,6 +103,38 @@ self.onmessage = (event: MessageEvent<Command>) => {
         }
         break;
       }
+      case 'wall-edit': {
+        const [x0, y0] = message.from;
+        const [x1, y1] = message.to;
+        const distance = Math.max(1, Math.abs(x1 - x0), Math.abs(y1 - y0));
+        const offset = Math.floor(message.size / 2);
+        const paint = (centerX: number, centerY: number) => {
+          for (let x = centerX - offset; x < centerX - offset + message.size; x++) {
+            for (let y = centerY - offset; y < centerY - offset + message.size; y++) {
+              if (message.remove) world.removeWall(x, y);
+              else world.setWall(x, y, message.lifetime);
+            }
+          }
+        };
+        let previousX = x0;
+        let previousY = y0;
+        paint(x0, y0);
+        for (let i = 1; i <= distance; i++) {
+          const x = Math.round(x0 + (x1 - x0) * i / distance);
+          const y = Math.round(y0 + (y1 - y0) * i / distance);
+          // Seal diagonal corners against the simulation's diagonal moves.
+          if (!message.remove && x !== previousX && y !== previousY) paint(x, previousY);
+          paint(x, y);
+          previousX = x;
+          previousY = y;
+        }
+        break;
+      }
+      case 'seed-area': {
+        const count = world.seedArea(...message.from, ...message.to, message.density, {...message.brush, state: 0});
+        send({type: 'status', message: `Заселено ботов: ${count}`});
+        break;
+      }
       case 'frame': {
         const pixels = message.render ? drawingData(world.bots, world.config, message.mode) : new Float32Array();
         const alive = world.bots.reduce((count, bot) => count + Number(bot.state === 0), 0);
@@ -111,7 +144,8 @@ self.onmessage = (event: MessageEvent<Command>) => {
           rotate: bot.rotate, index: bot.index, health: bot.health, state: bot.state,
           generation: bot.generation, mutations: bot.mutations, commands: bot.commands, memory: bot.memory,
         } : null;
-        send({type: 'frame', pixels, steps: world.steps, alive, organic: world.bots.length - alive, selected: inspection}, [pixels.buffer]);
+        const walls = wallData(world.walls, world.steps);
+        send({type: 'frame', pixels, walls, steps: world.steps, alive, organic: world.bots.length - alive, selected: inspection}, [pixels.buffer, walls.buffer]);
         break;
       }
       case 'world-save': {

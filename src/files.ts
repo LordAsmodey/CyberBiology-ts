@@ -61,6 +61,7 @@ export function validateConfig(value: unknown): Config {
 export function saveWorld(world: World) {
   return JSON.stringify({
     version: 1, config: world.config, steps: world.steps, seed: world.seed,
+    walls: [...world.walls],
     bots: world.bots.map(bot => ({
       ...Object.fromEntries(numbers.map(key => [key, bot[key]])),
       color: bot.color, commands: bot.commands, memory: bot.memory,
@@ -94,12 +95,21 @@ function restoreBot(world: World, value: unknown) {
 
 export function loadWorld(text: string) {
   if (!text.trimStart().startsWith('{')) return loadLegacy(text);
-  const {version, config, steps, seed, bots} = object(JSON.parse(text));
+  const {version, config, steps, seed, bots, walls = []} = object(JSON.parse(text));
   if (version !== 1 || !Array.isArray(bots)) throw new Error('Неизвестный формат мира');
   const world = new World(validateConfig(config));
   if (bots.length > world.config.W * world.config.H) throw new Error('Слишком много объектов');
   world.steps = number(steps, 'номер шага', 0, Number.MAX_SAFE_INTEGER, true);
   for (const bot of bots) restoreBot(world, bot);
+  if (!Array.isArray(walls) || walls.length > world.config.W * world.config.H) throw new Error('Некорректный список стен');
+  for (const entry of walls) {
+    if (!Array.isArray(entry) || entry.length !== 2) throw new Error('Некорректная запись стены');
+    const cell = number(entry[0], 'клетка стены', 0, world.config.W * world.config.H - 1, true);
+    const x = cell % world.config.W;
+    const y = Math.floor(cell / world.config.W);
+    if (world.map[x][y] || world.walls.has(cell)) throw new Error('Стена пересекается с другим объектом');
+    world.walls.set(cell, entry[1] === null ? null : number(entry[1], 'такт исчезновения', world.steps + 1, Number.MAX_SAFE_INTEGER, true));
+  }
   world.seed = number(seed, 'состояние генератора', 0, 4294967295, true);
   return world;
 }
@@ -125,6 +135,7 @@ function loadLegacy(text: string) {
 }
 
 export function legacyWorld(world: World) {
+  if (world.walls.size) throw new Error('Формат Java .dat не поддерживает стены. Используйте JSON.');
   if (world.config.enable_new_genome || world.config.W !== 162 || world.config.H !== 108) {
     throw new Error('Формат Java требует геном из 64 ячеек и поле 162 × 108');
   }

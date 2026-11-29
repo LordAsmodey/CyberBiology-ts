@@ -72,3 +72,31 @@ test('extended genome and PNG recording work with narrow viewport', async ({page
   expect([...png.slice(0, 8)]).toEqual([137, 80, 78, 71, 13, 10, 26, 10]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
 });
+
+test('draw a timed wall, seed a preset, and manually cut a permanent wall', async ({page}) => {
+  await page.goto('/');
+  await page.getByRole('button', {name: 'Стена', exact: true}).click();
+  await page.getByLabel('Срок стены, тактов').fill('2');
+  const canvas = page.getByLabel('Карта мира');
+  await canvas.click({position: {x: 60, y: 40}});
+  await expect(page.getByText(/Стены: 1/)).toBeVisible();
+  await page.getByRole('button', {name: 'Шаг', exact: true}).click();
+  await expect(page.getByTestId('tick')).toHaveText('1');
+  await expect(page.getByText(/Стены: 1/)).toBeVisible();
+  await page.getByRole('button', {name: 'Шаг', exact: true}).click();
+  await expect(page.getByText(/Стены: 0/)).toBeVisible();
+
+  await page.getByLabel('Вечные стены').check();
+  await canvas.click({position: {x: 60, y: 40}});
+  await expect(page.getByText(/Стены: 1/)).toBeVisible();
+  await page.getByRole('button', {name: 'Геном', exact: true}).click();
+  await page.getByRole('button', {name: 'Фотосинтетик'}).click();
+  await page.getByRole('button', {name: 'Заселить участок'}).click();
+  await page.getByLabel('Плотность участка, %').fill('100');
+  await canvas.click({position: {x: 10, y: 10}});
+  await canvas.click({position: {x: 24, y: 24}});
+  await expect(page.getByText(/Заселено ботов: [1-9]/)).toBeVisible();
+  await page.getByRole('button', {name: 'Прорезать', exact: true}).click();
+  await canvas.click({position: {x: 60, y: 40}});
+  await expect(page.getByText(/Стены: 0/)).toBeVisible();
+});

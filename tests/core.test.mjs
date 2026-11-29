@@ -144,3 +144,59 @@ test('random populations keep the grid consistent under all experimental mode co
     }
   }
 });
+
+test('temporary walls block movement, birth and sight until exactly their expiry tick', () => {
+  const field = world({W: 8, H: 8, block_auto_multiply: true});
+  const bot = field.place(2, 1, {commands: code(64, 27, 49, 0)});
+  bot.rotate = 2;
+  field.setWall(3, 1, 2);
+  field.setWall(4, 1, null);
+  assert.equal(bot.see(2), 0);
+  bot.reproduce(2, () => assert.fail('Birth through wall'));
+  assert.equal(field.place(3, 1), undefined);
+  field.tick();
+  assert.equal(bot.xpos, 2);
+  assert.ok(field.wallAt(3, 1));
+  field.tick();
+  assert.equal(bot.xpos, 2);
+  assert.ok(!field.wallAt(3, 1));
+  field.tick();
+  assert.equal(bot.xpos, 3);
+  field.tick();
+  assert.equal(bot.xpos, 3);
+  field.removeWall(4, 1);
+  field.tick();
+  assert.equal(bot.xpos, 4);
+});
+
+test('inertial motion cannot tunnel through a wall, including across the seam', () => {
+  const field = world({W: 8, H: 8, enable_new_move: true, block_auto_multiply: true});
+  const bot = field.place(6, 1, {commands: code(64, 25)});
+  field.setWall(0, 1, null);
+  bot.vx = 4;
+  field.tick();
+  assert.equal(bot.xpos, 6);
+  assert.equal(bot.vx, 0);
+});
+
+test('regional seeding uses the brush genome and leaves walls and occupied cells intact', () => {
+  const field = world({W: 8, H: 8});
+  const resident = field.place(1, 1);
+  field.setWall(2, 1, null);
+  field.setWall(2, 2, 20);
+  const commands = code(64, 38);
+  assert.equal(field.seedArea(3, 2, 1, 1, 100, {commands, energy: 123, color: [1, 2, 3]}), 3);
+  assert.equal(field.map[1][1], resident);
+  assert.equal(field.map[2][1], null);
+  assert.equal(field.map[4][1], null);
+  assert.deepEqual(field.map[3][2].commands, commands);
+  assert.equal(field.map[3][2].energy, 123);
+  field.tick();
+  const save = saveWorld(field);
+  const loaded = loadWorld(save);
+  assert.equal(saveWorld(loaded), save);
+  assert.deepEqual([...loaded.walls.values()], [null, 20]);
+  const old = JSON.parse(save);
+  delete old.walls;
+  assert.equal(loadWorld(JSON.stringify(old)).walls.size, 0);
+});

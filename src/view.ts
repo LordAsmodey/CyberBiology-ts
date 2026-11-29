@@ -74,3 +74,20 @@ export function draw(
     }
   }
 }
+
+export function wallData(walls: Map<number, number | null>, tick: number) {
+  const cells = new Float64Array(walls.size * 2);
+  let i = 0;
+  for (const [cell, expiry] of walls) {
+    cells[i++] = cell;
+    cells[i++] = expiry === null ? -1 : expiry - tick;
+  }
+  return cells;
+}
+
+export function drawWalls(ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D, cells: Float64Array, width: number) {
+  for (let i = 0; i < cells.length; i += 2) {
+    ctx.fillStyle = cells[i + 1] < 0 ? '#283143' : '#76513d';
+    ctx.fillRect(cells[i] % width, Math.floor(cells[i] / width), 1, 1);
+  }
+}
