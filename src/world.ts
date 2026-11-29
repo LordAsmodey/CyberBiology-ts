@@ -1,0 +1,75 @@
+import { Bot, randomColor, type RGB } from './bot.ts';
+import { defaults, type Config } from './config.ts';
+
+export class World {
+  map: (Bot | null)[][] = [];
+  bots: Bot[] = [];
+  steps = 0;
+  seed = Math.floor(Math.random() * 4294967296);
+
+  private nextRandom() {
+    if (this.random) return this.random();
+    this.seed = (Math.imul(1664525, this.seed) + 1013904223) >>> 0;
+    return this.seed / 4294967296;
+  }
+
+  randomizer = {
+    nextInt: (first: number, end?: number) => end === undefined
+      ? Math.floor(this.nextRandom() * first)
+      : first + Math.floor(this.nextRandom() * (end - first)),
+  };
+
+  constructor(public config: Config = structuredClone(defaults), private random?: () => number) {
+    this.clear();
+  }
+
+  clear() {
+    this.map = Array.from({length: this.config.W}, () => Array<Bot | null>(this.config.H).fill(null));
+    this.bots = [];
+    this.steps = 0;
+  }
+
+  place(x: number, y: number, options: {
+    color?: RGB; energy?: number; minerals?: number; age?: number; state?: number; commands?: number[];
+  } = {}) {
+    if (this.map[x]?.[y] !== null) return;
+    const bot = new Bot(x, y, options.color ?? randomColor(this.randomizer), options.energy ?? this.config.max_energy, this);
+    if (options.commands) {
+      if (options.commands.length !== bot.genome_length) throw new Error('Размер генома не совпадает с режимом мира');
+      bot.commands = [...options.commands];
+    }
+    bot.minerals = options.minerals ?? 0;
+    bot.age = options.age ?? this.config.max_age;
+    bot.state = options.state ?? 0;
+    this.map[x][y] = bot;
+    this.bots.push(bot);
+    return bot;
+  }
+
+  remove(x: number, y: number) {
+    const bot = this.map[x]?.[y];
+    if (!bot) return;
+    this.map[x][y] = null;
+    this.bots.splice(this.bots.indexOf(bot), 1);
+  }
+
+  populate() {
+    this.clear();
+    const {W, H} = this.config;
+    for (let i = 0; i < Math.floor(W * H / 17); i++) {
+      while (!this.place(this.randomizer.nextInt(W), this.randomizer.nextInt(H))) {
+        // Try another cell if occupied.
+      }
+    }
+  }
+
+  tick() {
+    const next: Bot[] = [];
+    for (const bot of this.bots) {
+      next.push(bot);
+      bot.update(child => next.push(child));
+    }
+    this.bots = next.filter(bot => !bot.killed);
+    this.steps++;
+  }
+}

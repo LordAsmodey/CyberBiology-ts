@@ -1,0 +1,35 @@
+{
+  "name": "cyberbiology-ts",
+  "version": "1.0.0",
+  "description": "",
+  "scripts": {
+    "test": "node --experimental-transform-types --test tests/core.test.mjs",
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "test:e2e": "playwright test"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/LordAsmodey/CyberBiology-ts.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "MIT",
+  "type": "module",
+  "bugs": {
+    "url": "https://github.com/LordAsmodey/CyberBiology-ts/issues"
+  },
+  "homepage": "https://github.com/LordAsmodey/CyberBiology-ts#readme",
+  "dependencies": {
+    "fflate": "^0.8.3",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.1",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.0"
+  }
+}

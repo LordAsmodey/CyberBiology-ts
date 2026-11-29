@@ -1,0 +1,74 @@
+import { expect, test } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
+import { unzipSync } from 'fflate';
+
+test('run, pause, single-step and change visual modes', async ({page}) => {
+  const browserErrors: string[] = [];
+  page.on('pageerror', error => browserErrors.push(error.message));
+  await page.goto('/');
+  await page.getByRole('button', {name: 'Новая популяция'}).click();
+  await expect(page.getByTestId('alive')).toHaveText(/1\s*029/);
+  await page.getByRole('button', {name: 'Запустить'}).click();
+  await expect(page.getByTestId('tick')).not.toHaveText('0');
+  await page.getByRole('button', {name: 'Пауза'}).click();
+  await page.getByLabel('Окраска').selectOption('2');
+  await page.getByLabel('Отрисовка').uncheck();
+  await page.getByLabel('Отрисовка').check();
+  const tick = await page.getByTestId('tick').textContent();
+  await page.getByRole('button', {name: 'Шаг', exact: true}).click();
+  await expect(page.getByTestId('tick')).not.toHaveText(tick!);
+  await page.getByRole('button', {name: 'Очистить'}).click();
+  await expect(page.getByTestId('alive')).toHaveText('0');
+  expect(browserErrors).toEqual([]);
+});
+
+test('compile, place, inspect, download, reload and remove a bot', async ({page}) => {
+  await page.goto('/');
+  await page.getByRole('button', {name: 'Геном', exact: true}).click();
+  await page.getByRole('button', {name: 'Компилировать'}).click();
+  await expect(page.getByRole('status')).toHaveText(/скомпилирован/);
+  await page.getByRole('button', {name: 'Поставить'}).click();
+  const canvas = page.getByLabel('Карта мира');
+  await canvas.click({position: {x: 40, y: 30}});
+  await expect(page.getByTestId('alive')).toHaveText('1');
+  await page.getByRole('button', {name: 'Выбрать'}).click();
+  await canvas.click({position: {x: 40, y: 30}});
+  await page.getByText('Показать геном', {exact: true}).click();
+  await expect(page.locator('.genome-grid span')).toHaveCount(64);
+  await page.getByRole('button', {name: 'Мир', exact: true}).click();
+  const file = page.waitForEvent('download');
+  await page.getByRole('button', {name: 'Сохранить мир'}).click();
+  const saved = await file;
+  await page.getByRole('button', {name: 'Очистить'}).click();
+  await expect(page.getByTestId('alive')).toHaveText('0');
+  await page.getByLabel('Загрузить мир').setInputFiles(await saved.path());
+  await expect(page.getByTestId('alive')).toHaveText('1');
+  await page.getByRole('button', {name: 'Удалить', exact: true}).click();
+  await canvas.click({position: {x: 40, y: 30}});
+  await expect(page.getByTestId('alive')).toHaveText('0');
+});
+
+test('extended genome and PNG recording work with narrow viewport', async ({page}) => {
+  await page.setViewportSize({width: 390, height: 844});
+  await page.goto('/');
+  await page.getByRole('button', {name: 'Настройки', exact: true}).click();
+  await page.getByText('Размножение и геном', {exact: true}).click();
+  await page.getByLabel('Геном из 256 ячеек').check();
+  await page.getByRole('button', {name: 'Применить настройки'}).click();
+  await page.getByRole('button', {name: 'Геном', exact: true}).click();
+  await expect(page.getByLabel('Программа генома')).toHaveValue('data 0');
+  await page.getByRole('button', {name: 'Компилировать'}).click();
+  await expect(page.getByRole('status')).toHaveText(/скомпилирован/);
+  await page.getByRole('button', {name: 'Мир', exact: true}).click();
+  await expect(page.getByText('Геном из буфера · 256 ячеек')).toBeVisible();
+  await page.getByRole('button', {name: 'Записать кадры'}).click();
+  await page.getByRole('button', {name: 'Шаг', exact: true}).click();
+  await expect(page.getByTestId('tick')).toHaveText('1');
+  const file = page.waitForEvent('download');
+  await page.getByRole('button', {name: 'Скачать запись'}).click();
+  const saved = await file;
+  const frames = unzipSync(new Uint8Array(await readFile(await saved.path())));
+  const png = frames['frame-0001-tick-0.png'];
+  expect([...png.slice(0, 8)]).toEqual([137, 80, 78, 71, 13, 10, 26, 10]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+});
