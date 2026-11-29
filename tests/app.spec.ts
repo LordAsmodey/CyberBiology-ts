@@ -76,6 +76,7 @@ test('extended genome and PNG recording work with narrow viewport', async ({page
 test('draw a timed wall, seed a preset, and manually cut a permanent wall', async ({page}) => {
   await page.goto('/');
   await page.getByRole('button', {name: 'Стена', exact: true}).click();
+  await page.getByLabel('Рисование стен').selectOption('brush');
   await page.getByLabel('Срок стены, тактов').fill('2');
   const canvas = page.getByLabel('Карта мира');
   await canvas.click({position: {x: 60, y: 40}});
@@ -99,4 +100,23 @@ test('draw a timed wall, seed a preset, and manually cut a permanent wall', asyn
   await page.getByRole('button', {name: 'Прорезать', exact: true}).click();
   await canvas.click({position: {x: 60, y: 40}});
   await expect(page.getByText(/Стены: 0/)).toBeVisible();
+});
+
+test('straight wall snaps to the grid and Escape cancels before painting', async ({page}) => {
+  await page.goto('/');
+  await page.getByRole('button', {name: 'Стена', exact: true}).click();
+  const canvas = page.getByLabel('Карта мира');
+  const bounds = (await canvas.boundingBox())!;
+  const cell = (x: number, y: number) => ({x: (x + 0.5) * bounds.width / 162, y: (y + 0.5) * bounds.height / 108});
+  await canvas.click({position: cell(10, 10)});
+  await expect(page.getByRole('button', {name: 'Отменить линию'})).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('button', {name: 'Отменить линию'})).toHaveCount(0);
+  await expect(page.getByText(/Стены: 0$/)).toBeVisible();
+  await canvas.click({position: cell(10, 10)});
+  await canvas.click({position: cell(12, 19)});
+  await expect(page.getByText(/Стены: 10$/)).toBeVisible();
+  await page.getByRole('button', {name: 'Выбрать', exact: true}).click();
+  await canvas.click({position: cell(10, 19)});
+  await expect(page.getByText('До исчезновения стены: 300 тактов')).toBeVisible();
 });

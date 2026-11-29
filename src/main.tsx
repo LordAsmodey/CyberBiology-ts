@@ -11,6 +11,11 @@ const initial: Frame = { type: 'frame', steps: 0, alive: 0, organic: 0, pixels: 
 const tabs = ['Мир', 'Геном', 'Настройки'] as const;
 type Tool = 'select' | 'set' | 'remove' | 'pan' | 'wall' | 'breach' | 'seed';
 type Cell = [number, number];
+type WallMode = 'line' | 'brush';
+function alignedEnd(from: Cell, to: Cell): Cell {
+  return Math.abs(to[0] - from[0]) >= Math.abs(to[1] - from[1])
+    ? [to[0], from[1]] : [from[0], to[1]];
+}
 const presets = {
   'Фотосинтетик': 'point start\npht\ngoto start',
   'Минеральщик': 'point start\nmnr\ngoto start',
@@ -52,6 +57,9 @@ function App() {
   const [lifetime, setLifetime] = useState(300);
   const [density, setDensity] = useState(6);
   const [corner, setCorner] = useState<Cell>();
+  const [wallMode, setWallMode] = useState<WallMode>('line');
+  const [wallStart, setWallStart] = useState<Cell>();
+  const [wallHover, setWallHover] = useState<Cell>();
   const [wallSelection, setWallSelection] = useState<Cell>();
   let wallRemaining: number | undefined;
   if (wallSelection) {
@@ -129,6 +137,21 @@ function App() {
     ctx.setTransform(w / config.W, 0, 0, h / config.H, 0, 0);
     draw(ctx, render ? frame.pixels : new Float32Array(), config, scale);
     drawWalls(ctx, frame.walls, config.W);
+    if (wallStart) {
+      const end = alignedEnd(wallStart, wallHover ?? wallStart);
+      const offset = Math.floor(brush.size / 2);
+      const area = [
+        Math.min(wallStart[0], end[0]) - offset,
+        Math.min(wallStart[1], end[1]) - offset,
+        Math.abs(wallStart[0] - end[0]) + brush.size,
+        Math.abs(wallStart[1] - end[1]) + brush.size,
+      ] as const;
+      ctx.fillStyle = '#187ea880';
+      ctx.fillRect(...area);
+      ctx.strokeStyle = '#085374';
+      ctx.lineWidth = 1 / scale;
+      ctx.strokeRect(...area);
+    }
     if (corner) {
       ctx.strokeStyle = '#bd5000';
       ctx.lineWidth = 1.5 / scale;
@@ -139,7 +162,15 @@ function App() {
       ctx.lineWidth = 1.5 / scale;
       ctx.strokeRect(frame.selected.xpos, frame.selected.ypos, 1, 1);
     }
-  }, [frame, config, scale, render, corner]);
+  }, [frame, config, scale, render, corner, wallStart, wallHover, brush.size]);
+
+  useEffect(() => {
+    const cancel = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setWallStart(undefined);
+    };
+    window.addEventListener('keydown', cancel);
+    return () => window.removeEventListener('keydown', cancel);
+  }, []);
 
   function point(event: PointerEvent<HTMLCanvasElement>, start: boolean) {
     if (start) {
@@ -147,8 +178,10 @@ function App() {
       drag.current = {x: event.clientX, y: event.clientY};
       event.currentTarget.setPointerCapture(event.pointerId);
     }
-    if (!drag.current) return;
+    const line = tool === 'wall' && wallMode === 'line';
+    if (!drag.current && !(line && wallStart)) return;
     if (tool === 'pan') {
+      if (!drag.current) return;
       viewport.current!.scrollBy(drag.current.x - event.clientX, drag.current.y - event.clientY);
       drag.current = {x: event.clientX, y: event.clientY};
       return;
@@ -159,6 +192,20 @@ function App() {
     const y = Math.floor((event.clientY - bounds.top) / bounds.height * config.H);
     if (x < 0 || x >= config.W || y < 0 || y >= config.H) return;
     const cell: Cell = [x, y];
+    if (line) {
+      if (!start) {
+        if (wallHover?.[0] !== x || wallHover[1] !== y) setWallHover(cell);
+      } else if (!wallStart) {
+        setWallStart(cell);
+        setWallHover(cell);
+      } else {
+        post({type: 'wall-edit', from: wallStart, to: alignedEnd(wallStart, cell),
+          size: brush.size, remove: false, lifetime: permanent ? null : lifetime});
+        setWallStart(undefined);
+      }
+      return;
+    }
+    if (!drag.current) return;
     const previous = drag.current.cell;
     if (previous?.[0] === x && previous[1] === y) return;
     drag.current.cell = cell;
@@ -170,7 +217,7 @@ function App() {
       if (!corner) setCorner(cell);
       else {
         post({type: 'seed-area', from: corner, to: cell, density, brush: placement});
-        setCorner(undefined);
+        setCorner(undefined); setWallStart(undefined);
       }
     } else {
       if (tool === 'select') setWallSelection(cell);
@@ -187,7 +234,7 @@ function App() {
       if (kind === 'world') {
         setRunning(false);
         post({type: 'pause'});
-        setCorner(undefined);
+        setCorner(undefined); setWallStart(undefined);
         setWallSelection(undefined);
         post({type: 'world-load', text});
       } else if (kind === 'genome') {
@@ -228,7 +275,7 @@ function App() {
     <main>
       <section className="workspace" aria-label="Поле симуляции">
         <div className="toolbar">
-          <div className="row">{tools.map(([id, label]) => <button key={id} aria-pressed={tool === id} onClick={() => {setTool(id); setCorner(undefined); if (id === 'wall' || id === 'breach' || id === 'seed') setTab('Мир');}}>{label}</button>)}</div>
+          <div className="row">{tools.map(([id, label]) => <button key={id} aria-pressed={tool === id} onClick={() => {setTool(id); setCorner(undefined); setWallStart(undefined); if (id === 'wall' || id === 'breach' || id === 'seed') setTab('Мир');}}>{label}</button>)}</div>
           <div className="row zoom">
             <label>Масштаб <input type="range" min="1" max="10" step=".25" value={zoom} onChange={event => setZoom(Number(event.target.value))} /></label>
             <button onClick={() => {setZoom(1); viewport.current?.scrollTo(0, 0);}}>Вписать</button>
@@ -250,7 +297,7 @@ function App() {
         {tab === 'Мир' && <>
           <section>
             <h2>Популяция</h2>
-            <div className="row"><button onClick={() => {setCorner(undefined); post({type: 'populate'});}}>Новая популяция</button><button onClick={() => {setCorner(undefined); post({type: 'clear'});}}>Очистить</button></div>
+            <div className="row"><button onClick={() => {setCorner(undefined); setWallStart(undefined); post({type: 'populate'});}}>Новая популяция</button><button onClick={() => {setCorner(undefined); setWallStart(undefined); post({type: 'clear'});}}>Очистить</button></div>
             <label className="setting">Окраска<select value={mode} onChange={event => setMode(Number(event.target.value))}>{modes.map((label, i) => <option key={label} value={i}>{label}</option>)}</select></label>
             <label className="setting">Отрисовка <input type="checkbox" checked={render} onChange={event => setRender(event.target.checked)} /></label>
           </section>
@@ -268,13 +315,23 @@ function App() {
           </section>
           <section>
             <h2>Эксперимент</h2>
+            <label className="setting">Рисование стен<select value={wallMode} onChange={e => {
+              setWallMode(e.target.value as WallMode);
+              setWallStart(undefined);
+            }}>
+              <option value="line">Прямая по двум точкам</option><option value="brush">Свободная кисть</option>
+            </select></label>
             <label className="setting">Вечные стены<input type="checkbox" checked={permanent} onChange={e => setPermanent(e.target.checked)} /></label>
             <label className="setting">Срок стены, тактов<input type="number" min="1" max="1000000" disabled={permanent} value={lifetime}
               onChange={e => setLifetime(Math.max(1, Math.min(1_000_000, Math.trunc(Number(e.target.value)))))} /></label>
             <label className="setting">Плотность участка, %<input type="number" min="1" max="100" value={density}
               onChange={e => setDensity(Math.max(1, Math.min(100, Math.trunc(Number(e.target.value)))))} /></label>
             {tool === 'seed' && <p className="hint">{corner ? 'Выбери противоположный угол участка.' : 'Выбери первый угол участка. Боты получат геном и ресурсы кисти.'}</p>}
-            {(tool === 'wall' || tool === 'breach') && <p className="hint">Веди кистью по полю. Левая и правая стороны карты соединены.</p>}
+            {tool === 'wall' && wallMode === 'line' && <p className="hint">{wallStart
+              ? 'Выбери конец стены. Линия привязывается к ближайшей оси.'
+              : 'Щёлкни по началу прямой стены. Размер кисти задаёт её толщину.'}</p>}
+            {wallStart && <button onClick={() => setWallStart(undefined)}>Отменить линию</button>}
+            {(tool === 'breach' || (tool === 'wall' && wallMode === 'brush')) && <p className="hint">Веди кистью по полю. Левая и правая стороны карты соединены.</p>}
             {wallRemaining !== undefined && <p role="status">{wallRemaining < 0 ? 'Выбрана вечная стена' : `До исчезновения стены: ${wallRemaining} тактов`}</p>}
           </section>
           <section>
@@ -312,7 +369,7 @@ function App() {
         {tab === 'Настройки' && <Settings config={config} apply={next => {
           if ((next.W !== config.W || next.H !== config.H || next.enable_new_genome !== config.enable_new_genome)
             && frame.alive + frame.organic > 0 && !window.confirm('Применить настройки и очистить текущий мир?')) return;
-          setCorner(undefined);
+          setCorner(undefined); setWallStart(undefined);
           setWallSelection(undefined);
           post({type: 'config', config: next});
         }} />}
